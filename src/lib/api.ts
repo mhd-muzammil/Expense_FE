@@ -263,11 +263,26 @@ export interface ProfitLossData {
   total_income: string
   total_expense: string
   net_profit: string
+  // True when loan categories were left out of income / expense / net.
+  loans_excluded?: boolean
+  // Money borrowed and paid back — reported apart from the P&L either way.
+  loans?: PnlLoans
 }
 
-export const fetchProfitLoss = (params: { fy?: number | string; branch?: string; payment_mode?: string } = {}) => {
+export interface PnlLoans {
+  received_by_month: Record<string, string>
+  repaid_by_month: Record<string, string>
+  net_by_month: Record<string, string>
+  total_received: string
+  total_repaid: string
+  net: string
+  categories: { category: string; received: string; repaid: string }[]
+}
+
+export const fetchProfitLoss = (params: { fy?: number | string; branch?: string; payment_mode?: string; exclude_loans?: boolean } = {}) => {
   const query = new URLSearchParams()
   if (params.fy !== undefined && params.fy !== '') query.set('fy', String(params.fy))
+  if (params.exclude_loans) query.set('exclude_loans', '1')
   if (params.branch) query.set('branch', params.branch)
   if (params.payment_mode) query.set('payment_mode', params.payment_mode)
   const qs = query.toString()
@@ -1187,6 +1202,8 @@ export const deleteTaxInvoice = (id: number) =>
 // ---------------------------------------------------------------------------
 export type BankKey = 'idfc' | 'bob'
 
+export type BankExpenseType = '' | 'personal' | 'office'
+
 export interface BankStatementEntry {
   id: number
   bank: BankKey
@@ -1201,6 +1218,9 @@ export interface BankStatementEntry {
   balance_dc: string
   source_file: string
   uploaded_at: string
+  // Sorted by hand on the statement page; '' = not sorted yet. Personal rows
+  // stay out of the company P&L and make up the Personal P&L.
+  expense_type: BankExpenseType
   // Reconciliation against the Expenses ledger (present on the list endpoint):
   // 'matched' = a same date/amount/side entry exists under this bank's mode.
   expense_status?: 'matched' | 'missing'
@@ -1258,7 +1278,7 @@ export const deleteBankStatementEntry = (bank: BankKey, id: number) =>
 export const updateBankStatementEntry = (
   bank: BankKey,
   id: number,
-  data: Partial<Pick<BankStatementEntry, 'txn_date' | 'value_date' | 'narration' | 'ref_no' | 'debit' | 'credit' | 'balance' | 'balance_dc'>>,
+  data: Partial<Pick<BankStatementEntry, 'txn_date' | 'value_date' | 'narration' | 'ref_no' | 'debit' | 'credit' | 'balance' | 'balance_dc' | 'expense_type'>>,
 ) => api.patch<BankStatementEntry>(`${bankBase(bank)}/${id}/`, data).then(res => res.data)
 
 export const clearBankStatements = (bank: BankKey) =>
@@ -1830,3 +1850,41 @@ export const decideStaffRequest = (id: number, action: 'approve' | 'reject', not
   api
     .post<{ ok: boolean; detail: string }>(`/staff-requests/${id}/decide/`, { action, note: note ?? '' })
     .then((r) => r.data)
+
+// ---------------------------------------------------------------------------
+// Personal P&L — the bank rows marked Personal, month by month
+// ---------------------------------------------------------------------------
+export interface PersonalPnlTransaction {
+  id: number
+  bank: BankKey
+  bank_display: string
+  txn_date: string
+  narration: string
+  ref_no: string
+  debit: string
+  credit: string
+}
+
+export interface PersonalPnlMonth {
+  month: string // 'YYYY-MM'
+  money_out: string
+  money_in: string
+  net: string
+  count: number
+  transactions: PersonalPnlTransaction[]
+}
+
+export interface PersonalPnlData {
+  fy_start: number
+  fy_label: string
+  available_fys: number[]
+  months: PersonalPnlMonth[]
+  total_out: string
+  total_in: string
+  net: string
+  count: number
+  unsorted_count: number
+}
+
+export const fetchPersonalPnl = (fy?: number) =>
+  api.get<PersonalPnlData>(`/personal-pnl/${fy !== undefined ? `?fy=${fy}` : ''}`).then(res => res.data)

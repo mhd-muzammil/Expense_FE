@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Landmark, Search, Trash2, Upload, Loader2, ArrowDownCircle, ArrowUpCircle, Wallet, Pencil, X, CheckCircle2, AlertCircle, Receipt, Tag, User, Calendar, Briefcase } from 'lucide-react'
+import { Landmark, Search, Trash2, Upload, Loader2, ArrowDownCircle, ArrowUpCircle, Wallet, Pencil, X, CheckCircle2, AlertCircle, Receipt, Tag, User, Calendar, Briefcase, Layers } from 'lucide-react'
 import useExpenseStore from '@/store/useExpenseStore'
 import ExpenseForm from './ExpenseForm'
+import PersonalPnl from './PersonalPnl'
 import {
   fetchBankStatements, importBankStatement, deleteBankStatementEntry, updateBankStatementEntry, clearBankStatements,
-  type BankKey, type BankStatementEntry, type MatchedExpense, type ExpenseFormData,
+  type BankKey, type BankStatementEntry, type BankExpenseType, type MatchedExpense, type ExpenseFormData,
 } from '@/lib/api'
 
 // Fallback Expenses payment-mode label per bank, used only when the ledger has
@@ -26,11 +27,13 @@ const fmtDate = (d: string | null) => {
   return `${day}-${m}-${y}`
 }
 
-// The IDFC statement is split into two views by how the narration ends: a UPI
-// payment made without a note ends in "/UPI" (a person's own spend); anything
-// else — UPI with a note like "Petty cash", IMPS, NEFT, ATM — is office spend.
-type IdfcView = 'person' | 'office'
-const isPersonSpend = (narration: string) => /\/UPI\s*$/i.test(narration)
+// The IDFC statement has three views. Overall lists every row, and there each
+// row is sorted by hand as Personal or Office; the Personal and Office views
+// list only the rows sorted that way. Personal rows stay out of the company
+// P&L and make up the Personal P&L.
+type IdfcView = 'overall' | 'person' | 'office'
+// Overall's own filter.
+type OverallFilter = 'all' | 'unsorted' | 'personal' | 'office'
 
 export default function BankStatement({ bank, title, subtitle }: { bank: BankKey; title: string; subtitle: string }) {
   const addToast = useExpenseStore((s) => s.addToast)
@@ -39,7 +42,11 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
   const [summary, setSummary] = useState({ total: 0, matched: 0, missing: 0 })
   const [suggestedMode, setSuggestedMode] = useState('')
   const [onlyMissing, setOnlyMissing] = useState(false)
-  const [view, setView] = useState<IdfcView>('person')
+  const [view, setView] = useState<IdfcView>('overall')
+  const [overallFilter, setOverallFilter] = useState<OverallFilter>('all')
+  const [sorting, setSorting] = useState<Set<number>>(new Set())
+  // Bumped after each saved sort / reload, so the Personal P&L re-reads the server.
+  const [savedVersion, setSavedVersion] = useState(0)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [fromDate, setFromDate] = useState('')
@@ -61,6 +68,7 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
       })
       setRows(res.results)
       setSummary(res.summary)
+      setSavedVersion((v) => v + 1)
       setSuggestedMode(res.summary.suggested_mode || '')
     } catch {
       addToast('error', `Failed to load ${title}`)
@@ -69,12 +77,25 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
     }
   }
 
-  // IDFC rows narrowed to the Personal / Office Expense view; other banks show all.
-  const viewRows = useMemo(
-    () => (bank === 'idfc' ? rows.filter((r) => isPersonSpend(r.narration) === (view === 'person')) : rows),
-    [rows, bank, view],
-  )
-  const personCount = useMemo(() => rows.filter((r) => isPersonSpend(r.narration)).length, [rows])
+  const typeCounts = useMemo(() => {
+    const c = { personal: 0, office: 0, unsorted: 0 }
+    rows.forEach((r) => {
+      if (r.expense_type === 'personal') c.personal++
+      else if (r.expense_type === 'office') c.office++
+      else c.unsorted++
+    })
+    return c
+  }, [rows])
+
+  // IDFC rows narrowed to the current view (and Overall's filter); other banks show all.
+  const viewRows = useMemo(() => {
+    if (bank !== 'idfc') return rows
+    const want: OverallFilter =
+      view === 'person' ? 'personal' : view === 'office' ? 'office' : overallFilter
+    if (want === 'all') return rows
+    if (want === 'unsorted') return rows.filter((r) => !r.expense_type)
+    return rows.filter((r) => r.expense_type === want)
+  }, [rows, bank, view, overallFilter])
 
   // The server's matched/missing counts cover every row, so for IDFC count
   // within the current view instead.
@@ -150,6 +171,24 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
     }
   }
 
+  // Sort a row as Personal / Office; clicking its current type again unsorts it.
+  // Shown at once, put back if the save fails.
+  const sortRow = async (row: BankStatementEntry, type: Exclude<BankExpenseType, ''>) => {
+    const next: BankExpenseType = row.expense_type === type ? '' : type
+    const before = row.expense_type
+    setRows((p) => p.map((r) => (r.id === row.id ? { ...r, expense_type: next } : r)))
+    setSorting((p) => new Set(p).add(row.id))
+    try {
+      await updateBankStatementEntry(bank, row.id, { expense_type: next })
+      setSavedVersion((v) => v + 1)
+    } catch {
+      setRows((p) => p.map((r) => (r.id === row.id ? { ...r, expense_type: before } : r)))
+      addToast('error', 'Could not save — try again')
+    } finally {
+      setSorting((p) => { const n = new Set(p); n.delete(row.id); return n })
+    }
+  }
+
   const saveEdit = async (id: number, data: Partial<BankStatementEntry>) => {
     await updateBankStatementEntry(bank, id, data)
     setEditing(null)
@@ -192,12 +231,13 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
         </div>
       </div>
 
-      {/* IDFC: Personal Expense (narration ends in /UPI) vs Office Expense (the rest) */}
+      {/* IDFC: Overall (every row, sorted here) / Personal / Office */}
       {bank === 'idfc' && (
         <div className="flex w-full sm:inline-flex sm:w-auto p-1 mb-4 rounded-xl bg-surface-100 dark:bg-surface-800 border border-surface-200 dark:border-surface-700">
           {([
-            { key: 'person', label: 'Personal Expense', icon: User, count: personCount },
-            { key: 'office', label: 'Office Expense', icon: Briefcase, count: rows.length - personCount },
+            { key: 'overall', label: 'Overall Expense', icon: Layers, count: rows.length },
+            { key: 'person', label: 'Personal', icon: User, count: typeCounts.personal },
+            { key: 'office', label: 'Office', icon: Briefcase, count: typeCounts.office },
           ] as const).map(({ key, label, icon: Icon, count }) => (
             <button
               key={key}
@@ -214,6 +254,36 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
             </button>
           ))}
         </div>
+      )}
+
+      {/* Overall's filter */}
+      {bank === 'idfc' && view === 'overall' && (
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <span className="text-xs font-semibold text-surface-500 dark:text-surface-400 mr-1">Show</span>
+          {([
+            { key: 'all', label: 'All', count: rows.length },
+            { key: 'unsorted', label: 'Not sorted', count: typeCounts.unsorted },
+            { key: 'personal', label: 'Personal', count: typeCounts.personal },
+            { key: 'office', label: 'Office', count: typeCounts.office },
+          ] as const).map(({ key, label, count }) => (
+            <button
+              key={key}
+              onClick={() => setOverallFilter(key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                overallFilter === key
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-white dark:bg-surface-800 border border-surface-200 dark:border-surface-700 text-surface-600 dark:text-surface-300 hover:bg-surface-50 dark:hover:bg-surface-700'
+              }`}
+            >
+              {label} <span className="opacity-75">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {bank === 'idfc' && view === 'person' && rows.length > 0 && (
+        <p className="mb-4 text-xs text-surface-500 dark:text-surface-400">
+          These are left out of the company P&amp;L — their month-by-month Personal P&amp;L is below. To move one back, use its buttons here or in Overall Expense.
+        </p>
       )}
 
       {/* Date range filter */}
@@ -306,7 +376,12 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
             ) : rows.length > 0 ? (
               <>
                 <Landmark className="w-12 h-12 text-surface-300 dark:text-surface-600 mb-3" />
-                <p className="text-surface-500 dark:text-surface-400 font-medium">No {view === 'person' ? 'Personal' : 'Office'} Expense entries</p>
+                <p className="text-surface-500 dark:text-surface-400 font-medium">
+                  {view === 'person' ? 'No Personal entries yet' : view === 'office' ? 'No Office entries yet' : 'No entries for this filter'}
+                </p>
+                {view !== 'overall' && (
+                  <button onClick={() => setView('overall')} className="mt-3 text-sm font-semibold text-primary-600 hover:text-primary-700">Sort them in Overall Expense →</button>
+                )}
               </>
             ) : (
               <>
@@ -324,6 +399,7 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
                   <th className="text-left p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">TRAN DATE</th>
                   <th className="text-left p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">VALUE DATE</th>
                   <th className="text-left p-3 font-semibold text-surface-600 dark:text-surface-400">NARRATION</th>
+                  {bank === 'idfc' && <th className="text-center p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">TYPE</th>}
                   <th className="text-left p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">CHQ. NO.</th>
                   <th className="text-right p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">WITHDRAWAL (DR)</th>
                   <th className="text-right p-3 font-semibold text-surface-600 dark:text-surface-400 whitespace-nowrap">DEPOSIT (CR)</th>
@@ -338,6 +414,11 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
                     <td className="p-3 text-surface-700 dark:text-surface-300 whitespace-nowrap align-top">{fmtDate(r.txn_date)}</td>
                     <td className="p-3 text-surface-500 dark:text-surface-400 whitespace-nowrap align-top">{fmtDate(r.value_date)}</td>
                     <td className="p-3 text-surface-700 dark:text-surface-300 align-top">{r.narration}</td>
+                    {bank === 'idfc' && (
+                      <td className="p-3 text-center whitespace-nowrap align-top">
+                        <TypeToggle row={r} busy={sorting.has(r.id)} onSort={(t) => sortRow(r, t)} />
+                      </td>
+                    )}
                     <td className="p-3 text-surface-500 dark:text-surface-400 whitespace-nowrap align-top">{r.ref_no || ''}</td>
                     <td className="p-3 text-right font-medium text-red-600 dark:text-red-400 whitespace-nowrap align-top">{num(r.debit) ? inr(r.debit) : ''}</td>
                     <td className="p-3 text-right font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap align-top">{num(r.credit) ? inr(r.credit) : ''}</td>
@@ -379,6 +460,14 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
         )}
       </div>
 
+      {/* Personal tab: the month-by-month Personal P&L under the entries */}
+      {bank === 'idfc' && view === 'person' && (
+        <PersonalPnl
+          refreshKey={`${savedVersion}`}
+          onShowUnsorted={() => { setView('overall'); setOverallFilter('unsorted') }}
+        />
+      )}
+
       {rows.length > 0 && (
         <div className="flex justify-end mt-4">
           <ClearButton busy={clearing} onConfirm={handleClear} count={rows.length} />
@@ -414,6 +503,40 @@ export default function BankStatement({ bank, title, subtitle }: { bank: BankKey
           />
         )
       })()}
+    </div>
+  )
+}
+
+// Personal / Office buttons for one row; the current type is filled in.
+function TypeToggle({ row, busy, onSort }: {
+  row: BankStatementEntry
+  busy: boolean
+  onSort: (type: 'personal' | 'office') => void
+}) {
+  const opts = [
+    { key: 'personal' as const, label: 'Personal', icon: User, on: 'bg-violet-600 text-white border-violet-600' },
+    { key: 'office' as const, label: 'Office', icon: Briefcase, on: 'bg-sky-600 text-white border-sky-600' },
+  ]
+  return (
+    <div className={`inline-flex gap-1 ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
+      {opts.map(({ key, label, icon: Icon, on }) => {
+        const active = row.expense_type === key
+        return (
+          <button
+            key={key}
+            onClick={() => onSort(key)}
+            aria-pressed={active}
+            title={active ? `Marked ${label} — click to unmark` : `Mark as ${label}`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border transition-colors ${
+              active
+                ? on
+                : 'bg-white dark:bg-surface-800 border-surface-200 dark:border-surface-600 text-surface-500 dark:text-surface-400 hover:text-surface-800 dark:hover:text-surface-100 hover:border-surface-400'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        )
+      })}
     </div>
   )
 }

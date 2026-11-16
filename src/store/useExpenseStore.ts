@@ -63,7 +63,7 @@ interface ExpenseStore {
   filters: Filters
   // P&L has its own filters (financial year + branch), independent of the
   // global expense filters so switching tabs doesn't cross-contaminate.
-  pnlFilters: { fy?: number; branch?: string; payment_mode?: string }
+  pnlFilters: { fy?: number; branch?: string; payment_mode?: string; exclude_loans?: boolean }
 
   // UI
   toasts: Toast[]
@@ -79,7 +79,7 @@ interface ExpenseStore {
   setBranches: (branches: Branch[]) => void
   setFilters: (filters: Partial<Filters>) => void
   resetFilters: () => void
-  setPnlFilters: (filters: Partial<{ fy?: number; branch?: string; payment_mode?: string }>) => void
+  setPnlFilters: (filters: Partial<{ fy?: number; branch?: string; payment_mode?: string; exclude_loans?: boolean }>) => void
 
   loadBranches: () => Promise<void>
   loadCategories: () => Promise<void>
@@ -127,7 +127,7 @@ const useExpenseStore = create<ExpenseStore>((set, get) => ({
   submitting: false,
 
   filters: {},
-  pnlFilters: {},
+  pnlFilters: { exclude_loans: true },
 
   toasts: [],
   theme: (localStorage.getItem('theme') as 'light' | 'dark') || 'light',
@@ -177,7 +177,7 @@ const useExpenseStore = create<ExpenseStore>((set, get) => ({
       pnl: null,
       totalCount: 0,
       filters: {},
-      pnlFilters: {},
+      pnlFilters: { exclude_loans: true },
       activeTab: 'dashboard',
     })
   },

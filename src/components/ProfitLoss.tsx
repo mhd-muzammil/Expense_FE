@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, Fragment } from 'react'
-import { BarChart3, TrendingUp, TrendingDown, Building2, Calendar, X, Loader2, Receipt, Wallet, ChevronRight, ChevronDown } from 'lucide-react'
+import { BarChart3, TrendingUp, TrendingDown, Building2, Calendar, X, Loader2, Receipt, Wallet, ChevronRight, ChevronDown, Landmark } from 'lucide-react'
 import useExpenseStore from '@/store/useExpenseStore'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { CURRENCY_SYMBOL } from '@/lib/brand'
-import { fetchExpenses, type PnlRow, type Expense } from '@/lib/api'
+import { fetchExpenses, type PnlRow, type Expense, type PnlLoans } from '@/lib/api'
 
 // 'YYYY-MM' -> 'Apr 25'
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -79,7 +79,7 @@ export default function ProfitLoss() {
   useEffect(() => {
     loadProfitLoss()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pnlFilters.fy, pnlFilters.branch, pnlFilters.payment_mode])
+  }, [pnlFilters.fy, pnlFilters.branch, pnlFilters.payment_mode, pnlFilters.exclude_loans])
 
   const months = pnl?.months ?? []
 
@@ -136,7 +136,7 @@ export default function ProfitLoss() {
           <div>
             <h2 className="text-xl font-bold text-surface-900 dark:text-white">Profit &amp; Loss</h2>
             <p className="text-sm text-surface-500 dark:text-surface-400">
-              {pnl?.fy_label ?? 'Financial year'} · Income vs Expense by month
+              {pnl?.fy_label ?? 'Financial year'} · Income vs Expense by month{pnlFilters.exclude_loans ? ' · loans excluded' : ''}
             </p>
           </div>
         </div>
@@ -188,6 +188,36 @@ export default function ProfitLoss() {
             </select>
           </div>
         </div>
+      </div>
+
+      {/* With / without loans */}
+      <div className="flex flex-col gap-2 mb-5 sm:flex-row sm:items-center sm:gap-4">
+        <div className="flex w-full sm:inline-flex sm:w-auto p-1 rounded-xl bg-surface-100 dark:bg-surface-800 border border-surface-200 dark:border-surface-700">
+          {([
+            { key: true, label: 'Without Loans' },
+            { key: false, label: 'With Loans' },
+          ] as const).map(({ key, label }) => {
+            const active = !!pnlFilters.exclude_loans === key
+            return (
+              <button
+                key={label}
+                onClick={() => setPnlFilters({ exclude_loans: key })}
+                className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-white dark:bg-surface-700 text-primary-700 dark:text-primary-300 shadow-sm'
+                    : 'text-surface-500 dark:text-surface-400 hover:text-surface-800 dark:hover:text-surface-200'
+                }`}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <p className="text-xs text-surface-500 dark:text-surface-400">
+          {pnlFilters.exclude_loans
+            ? 'True profit: money borrowed and paid back is not income or expense, so it is shown separately below.'
+            : 'Loans counted in: money borrowed shows as income and repayments as expense.'}
+        </p>
       </div>
 
       {/* Summary cards */}
@@ -286,6 +316,8 @@ export default function ProfitLoss() {
         )}
       </div>
 
+      {pnlFilters.exclude_loans && !loadingPnl && pnl?.loans && <LoanSummary loans={pnl.loans} months={months} />}
+
       <p className="text-xs text-surface-400 dark:text-surface-500 mt-3 px-1">
         Click any amount to see the entries behind it. Income &amp; expense are auto-classified from the
         ledger; branches merged case-insensitively.
@@ -299,6 +331,66 @@ export default function ProfitLoss() {
 // ---------------------------------------------------------------------------
 // Sub-components
 // ---------------------------------------------------------------------------
+
+// Loans, kept apart from the P&L: money borrowed, money paid back, and the net.
+function LoanSummary({ loans, months }: { loans: PnlLoans; months: string[] }) {
+  const has = parseFloat(loans.total_received) !== 0 || parseFloat(loans.total_repaid) !== 0
+  const rows: { label: string; byMonth: Record<string, string>; total: string; cls: string }[] = [
+    { label: 'Loan received', byMonth: loans.received_by_month, total: loans.total_received, cls: 'text-emerald-600 dark:text-emerald-400' },
+    { label: 'Loan repaid', byMonth: loans.repaid_by_month, total: loans.total_repaid, cls: 'text-red-600 dark:text-red-400' },
+  ]
+  const net = parseFloat(loans.net)
+  return (
+    <div className="mt-6 rounded-2xl bg-white dark:bg-surface-800 shadow-sm border border-surface-100 dark:border-surface-700 overflow-hidden">
+      <div className="flex flex-col gap-1 px-4 py-3 border-b border-surface-100 dark:border-surface-700 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <Landmark className="w-4 h-4 text-surface-500" />
+          <h3 className="font-bold text-surface-900 dark:text-white">Loans <span className="font-medium text-surface-500 dark:text-surface-400">(not in P&amp;L)</span></h3>
+        </div>
+        {has && (
+          <span className="text-xs text-surface-500 dark:text-surface-400">
+            {loans.categories.map((c) => c.category).join(', ')}
+          </span>
+        )}
+      </div>
+      {!has ? (
+        <p className="px-4 py-6 text-sm text-surface-500 dark:text-surface-400">No loan money in this period.</p>
+      ) : (
+        <div className="overflow-x-auto custom-scrollbar">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-surface-50 dark:bg-surface-900/50 border-b border-surface-200 dark:border-surface-700">
+                <th className="sticky left-0 z-20 bg-surface-50 dark:bg-surface-900 text-left p-3 font-semibold text-surface-600 dark:text-surface-300 min-w-[160px] whitespace-nowrap"></th>
+                {months.map((mk) => (
+                  <th key={mk} className="p-3 font-semibold text-surface-600 dark:text-surface-300 text-right whitespace-nowrap min-w-[92px]">{monthLabel(mk)}</th>
+                ))}
+                <th className="sticky right-0 z-20 bg-surface-50 dark:bg-surface-900 p-3 font-bold text-surface-700 dark:text-surface-200 text-right whitespace-nowrap min-w-[110px] border-l border-surface-200 dark:border-surface-700">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label} className="border-b border-surface-100 dark:border-surface-700/50">
+                  <td className="sticky left-0 z-10 bg-white dark:bg-surface-800 p-3 font-medium text-surface-700 dark:text-surface-200 whitespace-nowrap">{r.label}</td>
+                  {months.map((mk) => (
+                    <td key={mk} className={`p-3 text-right whitespace-nowrap ${r.cls}`}>{fullAmount(r.byMonth[mk] ?? '0')}</td>
+                  ))}
+                  <td className={`sticky right-0 z-10 bg-white dark:bg-surface-800 p-3 text-right font-bold whitespace-nowrap border-l border-surface-200 dark:border-surface-700 ${r.cls}`}>{fullAmount(r.total)}</td>
+                </tr>
+              ))}
+              <tr className="bg-surface-50 dark:bg-surface-900/50 font-bold">
+                <td className="sticky left-0 z-10 bg-surface-50 dark:bg-surface-900 p-3 text-surface-800 dark:text-surface-100 whitespace-nowrap">Net (received − repaid)</td>
+                {months.map((mk) => (
+                  <td key={mk} className="p-3 text-right whitespace-nowrap text-surface-700 dark:text-surface-200">{fullAmount(loans.net_by_month[mk] ?? '0')}</td>
+                ))}
+                <td className={`sticky right-0 z-10 bg-surface-50 dark:bg-surface-900 p-3 text-right whitespace-nowrap border-l border-surface-200 dark:border-surface-700 ${net < 0 ? 'text-red-600 dark:text-red-400' : 'text-surface-900 dark:text-white'}`}>{fullAmount(loans.net)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
 
 function SummaryCard({
   label,
