@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { StatusBar, Style } from '@capacitor/status-bar'
 import useExpenseStore from '@/store/useExpenseStore'
 import { APP_NAME, APP_SUBTITLE, CURRENCY_SYMBOL } from '@/lib/brand'
-import { Moon, Sun, X, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ChevronDown } from 'lucide-react'
+import { Moon, Sun, X, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ChevronDown, ShieldCheck } from 'lucide-react'
 
 export interface NavItem {
   key: string
@@ -102,6 +102,38 @@ function NavItemRow({ item, showLabels }: { item: NavItem; showLabels: boolean }
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+// Google Play requires the privacy policy, and a way to ask for account
+// deletion, to be reachable from inside the app. Both live on the static page in
+// public/, which links back to the app.
+const POLICY_URL = '/privacy-policy.html'
+
+function PolicyLinks({ compact = false }: { compact?: boolean }) {
+  if (compact) {
+    return (
+      <a
+        href={POLICY_URL}
+        title="Privacy policy & account deletion"
+        aria-label="Privacy policy and account deletion"
+        className="w-10 h-10 rounded-xl flex items-center justify-center text-surface-400 dark:text-surface-500
+          hover:bg-surface-100 dark:hover:bg-surface-800 hover:text-surface-600 dark:hover:text-surface-300 transition-all"
+      >
+        <ShieldCheck className="w-5 h-5" />
+      </a>
+    )
+  }
+  return (
+    <div className="flex items-center gap-2 px-3 text-xs text-surface-400 dark:text-surface-500">
+      <a href={POLICY_URL} className="hover:underline hover:text-surface-600 dark:hover:text-surface-300">
+        Privacy policy
+      </a>
+      <span aria-hidden="true">·</span>
+      <a href={`${POLICY_URL}#account-deletion`} className="hover:underline hover:text-surface-600 dark:hover:text-surface-300">
+        Delete account
+      </a>
     </div>
   )
 }
@@ -213,6 +245,9 @@ export default function Layout({ children, navItems = [], onLogout }: LayoutProp
             {!collapsed && <span>Collapse</span>}
           </button>
         </div>
+        <div className={`px-3 pb-2 ${collapsed ? 'flex justify-center' : 'pt-1'}`}>
+          <PolicyLinks compact={collapsed} />
+        </div>
         <div className={`border-t border-surface-200 dark:border-surface-700 px-3 py-3 flex gap-2 ${collapsed ? 'flex-col items-center' : 'items-center'}`}>
           {user && !collapsed && (
             <span className="flex-1 min-w-0 truncate text-sm font-medium text-surface-600 dark:text-surface-300 px-1">
@@ -275,11 +310,14 @@ export default function Layout({ children, navItems = [], onLogout }: LayoutProp
                 <X className="w-5 h-5 text-surface-500" />
               </button>
             </div>
-            <div
-              className="flex-1 overflow-y-auto px-3 py-4 custom-scrollbar"
-              style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
-            >
+            <div className="flex-1 overflow-y-auto px-3 py-4 custom-scrollbar">
               <Nav showLabels />
+            </div>
+            <div
+              className="border-t border-surface-200 dark:border-surface-700 px-3 pt-3"
+              style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
+            >
+              <PolicyLinks />
             </div>
           </aside>
         </div>

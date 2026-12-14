@@ -134,7 +134,10 @@ export default function Login() {
         </form>
 
         <p className="text-xs text-center mt-4 text-surface-400 dark:text-surface-500">
-          Authorized personnel only
+          Authorized personnel only ·{' '}
+          <a href="/privacy-policy.html" className="underline hover:text-surface-600 dark:hover:text-surface-300">
+            Privacy policy
+          </a>
         </p>
       </div>
     </div>

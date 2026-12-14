@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Privacy Policy – Expense Tracking</title>
   <meta name="description" content="Privacy policy for the Expense Tracking app by Renderways Technology Pvt Ltd." />
   <meta name="robots" content="index, follow" />
@@ -37,8 +37,21 @@
     main {
       max-width: 780px;
       margin: 0 auto;
-      padding: 32px 16px 64px;
+      /* The Android app draws under the status bar; env() is 0 in a normal browser. */
+      padding: calc(32px + env(safe-area-inset-top, 0px)) 16px calc(64px + env(safe-area-inset-bottom, 0px));
     }
+    /* Dark band behind the Android status bar so its white clock and icons stay visible. */
+    .statusbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: env(safe-area-inset-top, 0px);
+      background: #13111c;
+      z-index: 10;
+    }
+    .back { margin: 0 0 12px; font-size: 0.95rem; }
+    .back a { text-decoration: none; font-weight: 600; }
     .card {
       background: var(--card);
       border: 1px solid var(--line);
@@ -62,7 +75,9 @@
   </style>
 </head>
 <body>
+<div class="statusbar" aria-hidden="true"></div>
 <main>
+  <p class="back"><a href="/">&larr; Back to Expense Tracking</a></p>
   <div class="card">
     <h1>Privacy Policy</h1>
     <p class="meta">Expense Tracking app &middot; Renderways Technology Pvt Ltd &middot; Effective 12 December 2026</p>
@@ -155,8 +170,9 @@
     <p>
       We will confirm the request and delete the account within 30 days. Your username, password and access
       settings are removed permanently. Business records you created for the company (such as invoices or expense
-      entries) may be kept where the law requires us to keep them for tax or accounting purposes. Uninstalling the
-      app removes the sign-in token and preferences stored on your device.
+      entries) are company accounting records, so they are kept for the period Indian tax and company law requires
+      us to keep such records (currently up to 8 financial years). Uninstalling the app removes the sign-in token and
+      preferences stored on your device.
     </p>
 
     <h2>8. Your rights</h2>
